@@ -256,16 +256,17 @@ class TTLGuardTest(unittest.TestCase):
             "cache_creation": cc}}))
         return str(p)
 
-    def test_blocks_once_after_expiry(self):
+    def test_notifies_without_blocking(self):
+        # 送信は止めず、ユーザーに費用を知らせるだけ(止めても 9 割は再送だったため)
         with tempfile.TemporaryDirectory() as d:
-            env = {"TOKENGUARD_STATE": d}
             tp = self.transcript(d, 2 * 3600)
-            out = self.run_hook({"transcript_path": tp, "session_id": "a", "prompt": "次の件"}, env)
-            self.assertEqual(out["decision"], "block")
-            self.assertIn("150k", out["reason"])
-            self.assertIn("/clear", out["reason"])
-            # 同じ cache 切れでは 2 回目を通す
-            self.assertIsNone(self.run_hook({"transcript_path": tp, "session_id": "a", "prompt": "次の件"}, env))
+            out = self.run_hook({"transcript_path": tp, "session_id": "a", "prompt": "次の件"}, {})
+            self.assertNotIn("decision", out)
+            self.assertIn("150k", out["systemMessage"])
+            self.assertIn("/clear", out["systemMessage"])
+            # パスで始まる文はコマンドではないので知らせる
+            out = self.run_hook({"transcript_path": tp, "session_id": "a", "prompt": "/Users/x/y ここに追加"}, {})
+            self.assertIn("systemMessage", out)
 
     def test_passes(self):
         with tempfile.TemporaryDirectory() as d:
@@ -286,11 +287,10 @@ class TTLGuardTest(unittest.TestCase):
             env = {"TOKENGUARD_STATE": d}
             out = self.run_hook({"transcript_path": self.transcript(d, 7200), "session_id": "p",
                                  "prompt": '<pasted_content id="1">\nlog\n</pasted_content id="1">'}, env)
-            self.assertEqual(out["decision"], "block")
+            self.assertIn("systemMessage", out)
             out = self.run_hook({"transcript_path": self.transcript(d, 600, five_min=True), "session_id": "f",
                                  "prompt": "x"}, env)
-            self.assertEqual(out["decision"], "block")
-            self.assertIn("10 分", out["reason"])
+            self.assertIn("10 分", out["systemMessage"])
 
 
 sys.path.insert(0, str(ROOT / "bench"))

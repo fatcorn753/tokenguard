@@ -292,20 +292,20 @@ cache 切れの書き直しは、cache write(費用の 26%)の 6 割を占めて
 
 ### 仕組み
 
-`UserPromptSubmit` hook で、次の 3 つがそろったときだけ、送信を一度止める。
+`UserPromptSubmit` hook で、次の 3 つがそろったときだけ、書き直しの費用をユーザーに知らせる(送信は止めない)。
 - 直近の応答から TTL(1 時間。会話ログの `cache_creation` が 5 分 TTL だけなら 5 分)が過ぎている
 - 直近の文脈が 100k 以上(`TOKENGUARD_TTL_MIN`)
 - 依頼が自動の差し込み(`<task-notification>` など)やスラッシュコマンドではない
 
-止めたときは、ユーザーに次のように表示する(送った文も一緒に表示されるので、打ち直さずに済む)。
+知らせるときは、hook の `systemMessage` で次のように表示する。
 
 ```
 [tokenguard] 最後の応答から 3.2 時間空き、prompt cache が切れています。このまま送ると、文脈 250k をまるごと書き直します(普段の 1 往復の約 20 倍の費用)。
-- 前の作業と別件なら: /clear してから送るか、新しい会話で始める
-- 続きなら: 同じ文をもう一度送る(次は止めません)
 ```
 
-続きなら同じ文を送り直せばそのまま通る。止めるのは同じ cache 切れにつき 1 回だけ。
+別件なら、Esc で中断して `/clear` するか、新しい会話で始める。
+2026-12-02 までは送信を一度止めていたが、止めた 34 回のうち 31 回は同じ文を再送して続け、
+`/clear` などに移ったのは 2 回(費用の約 0.3%)だった。止める手間に見合わないので、知らせるだけにした。
 `/clear` の後は、前の会話の文脈を読み直さないので、書き直しもその後の読み直しも発生しない。
 
 ### 効果の見積もり(`tokenguard simulate --clear-on-ttl`)
@@ -328,6 +328,9 @@ cache 切れの書き直しは、cache write(費用の 26%)の 6 割を占めて
   要約が大きい悲観シナリオでは費用が増える。hook では放置中に動けない(プラグイン API が必要)ことも合わせて、見送った。
   ttl_guard は、ユーザーが「別件」と判断したときしか文脈を捨てないので、費用は増えない
 - 効果は小さめだが、副作用は「1 時間以上空けて長い会話へ戻ったときに、1 回送り直す手間」だけ
+- 実測(2026-11-21〜12-02): `/clear` などに移ったのは止めた場面の約 6% で、表の 25% を大きく下回った。
+  cache 切れの書き直しが費用に占める割合は、300k 窓だけの時期 6.9%、ttl_guard 後 7.3% でほぼ変わらず、
+  導入前の 12.2% から下げたのは 300k 窓だった。これを受けて、止めずに知らせるだけに変えた
 
 ### 根拠(引用は `research/verify.py` で出典の本文にあることを確かめた)
 
@@ -348,7 +351,7 @@ cache 切れの書き直しは、cache write(費用の 26%)の 6 割を占めて
 |---|---|
 | `tokenguard report / trend / simulate / bench / session` | 内訳・重い会話・重いツールを出す。過去ログを別の窓で再計算する。記憶テストを走らせる |
 | `autoCompactWindow: 300000` | 1M 窓を 300k 窓として扱い、約 267k で compact する。最も効く |
-| `hooks/ttl_guard.py`(UserPromptSubmit) | prompt cache が切れた長い会話へ戻ったとき、送信を一度止め、別件なら /clear するよう知らせる |
+| `hooks/ttl_guard.py`(UserPromptSubmit) | prompt cache が切れた長い会話へ戻ったとき、書き直しの費用を知らせ、別件なら /clear を勧める(送信は止めない) |
 | `hooks/ctx_guard.py`(UserPromptSubmit) | 文脈が 120k/180k/250k/350k を超えたら、区切りを提案するよう Claude に一度だけ伝える |
 | `skills/handoff`(`/handoff`) | 作業状態をファイルに書き出し、小さな文脈の新しい会話で続ける。compact より必要な情報を選んで残せる |
 | `hooks/img_shrink.py`(PreToolUse: Read) | 長辺 1280px 超の画像を縮小した複製に差し替える。10 分以内に同じ画像をもう一度 Read すると原寸で通す |
@@ -376,12 +379,10 @@ python3 install.py --uninstall
 
 - 窓を小さくすると compact が増え、長い作業の途中の細かい記憶は薄れる。区切りでは `/handoff` を使う
 - 文脈を区切るよう促す注入文は、段階ごとに 1 回、80 字ほど。毎回は入れない
-- ttl_guard は送信を止める。自動で動かしている会話(`claude -p --resume` を 1 時間以上空けて続ける等)では、
-  依頼が止まって進まなくなる。そうした用途では `TOKENGUARD_TTL_GUARD=off` を付ける
 - cache の TTL はアカウントと設定で決まり、Claude Code から hook へは渡されない
   ([anthropics/claude-code#110535](https://github.com/anthropics/claude-code/issues/110535))。
   ttl_guard は会話ログの `cache_creation` の内訳から推定している
-- `--fork-session` で分岐した会話は、新しい会話ログから始まるので ttl_guard は止めない
+- `--fork-session` で分岐した会話や、別セッションの終了通知で再開した会話では知らせない
 - 料金の比率は API 単価(cache read 0.1 倍・cache write 2 倍・output 5 倍)に基づく。
   サブスクリプションの使用量の上限が、同じ比率で数えられているかは公開されていない
 
@@ -394,7 +395,7 @@ python3 -m unittest discover tests
 実機での確認方法:
 - 画像の縮小: `claude -p` で大きな PNG を Read させ、会話ログに残った画像の寸法を見る(1280px になっていること)
 - ttl_guard: 1 時間以上前に終わった会話を `claude -p --resume <id> --settings '<ttl_guard だけの hooks>'` で再開する。
-  1 回目は `UserPromptSubmit operation blocked by hook` と理由が返り、使用量は 0。同じ文の 2 回目は通る(2026-11-21 確認)
+  2026-12-02 の変更後、hook の出力(`systemMessage`)は実会話ログで確認した。アプリでの表示は未確認
 - 窓: `claude -p "/context" --settings '{"autoCompactWindow":200000}'` で、上限の表示が 200k になること
 
 ## 調整用の環境変数
@@ -402,7 +403,7 @@ python3 -m unittest discover tests
 - `TOKENGUARD_CTX_STEPS`: 促す段階(既定 `120000,180000,250000,350000`)
 - `TOKENGUARD_IMG_EDGE`: 縮小後の長辺(既定 1280)
 - `TOKENGUARD_TTL_GUARD`: `off` で ttl_guard を無効にする
-- `TOKENGUARD_TTL_MIN`: ttl_guard が止める文脈の下限(既定 100000)
+- `TOKENGUARD_TTL_MIN`: ttl_guard が知らせる文脈の下限(既定 100000)
 
 ## ライセンス
 
