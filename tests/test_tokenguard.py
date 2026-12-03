@@ -117,6 +117,21 @@ class HookTest(unittest.TestCase):
             f.write_text("{}")
             self.assertIsNone(self.run_hook("usage_pace.py", {"session_id": "d", "prompt": "x"}, env))
 
+    def test_usage_pace_log_row(self):
+        import importlib.util
+        with tempfile.TemporaryDirectory() as d:
+            os.environ["TOKENGUARD_STATE"] = d
+            try:
+                spec = importlib.util.spec_from_file_location("usage_pace", ROOT / "hooks" / "usage_pace.py")
+                m = importlib.util.module_from_spec(spec)
+                spec.loader.exec_module(m)
+                m.log(1000.4, {"seven_day": {"utilization": 80, "utilization_precise": 80.1, "resets_at": "r"},
+                               "five_hour": {"utilization": None}})
+            finally:
+                del os.environ["TOKENGUARD_STATE"]
+            self.assertEqual(json.loads((Path(d) / "usage_log.jsonl").read_text()),
+                             {"ts": 1000, "week": 80.1, "week_reset": "r"})  # 値のない窓は書かない
+
     def test_img_shrink_skips_small_and_non_image(self):
         with tempfile.TemporaryDirectory() as d:
             env = {"TOKENGUARD_IMG_CACHE": d}

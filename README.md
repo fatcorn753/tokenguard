@@ -398,7 +398,8 @@ python3 install.py --uninstall
 - usage_pace は、Claude Code 本体が使う公開されていない `/api/oauth/usage` から使用率を取る。
   hook の入力にも、デスクトップアプリでは statusLine にも使用率が来ないため。ログイン情報は macOS の Keychain
   (`Claude Code-credentials`)から読み、Anthropic にだけ送る。期限切れ・取得失敗・macOS 以外では何もしない。
-  取得結果は `~/.cache/tokenguard/usage.json` に 10 分保存する
+  取得結果は `~/.cache/tokenguard/usage.json` に 10 分保存する。取り直すたびに、使用率を `usage_log.jsonl` に 1 行足す
+  (モデルごとの枠の減り方を、会話ログと時刻で突き合わせて比べるための記録。まだ分析していない)
 - 料金の比率は API 単価(cache read 0.1 倍・cache write 2 倍・output 5 倍)に基づく。
   サブスクリプションの使用量の上限が、同じ比率で数えられているかは公開されていない
 

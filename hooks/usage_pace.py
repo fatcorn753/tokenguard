@@ -13,6 +13,10 @@ statusLine にも使用率が来ないため(2.1.319 で確認)。公開され�
 
 TOKENGUARD_USAGE_PACE=off で無効。TOKENGUARD_STATE で状態の置き場を変えられる。
 TOKENGUARD_USAGE_FILE に API 応答の JSON ファイルを渡すと、取得の代わりにそれを使う(テスト用)。
+
+API から取り直すたびに、使用率を usage_log.jsonl に 1 行足す(時刻・週と 5 時間の使用率)。
+会話ログの呼び出し(モデルごとの重み付きトークン)と時刻で突き合わせ、モデルごとの 1 トークンあたりの枠の減り方を
+あとで比べるための記録。取得は 10 分おきなので粒度は粗い。
 """
 import json
 import os
@@ -26,6 +30,7 @@ from pathlib import Path
 STATE = Path(os.environ.get("TOKENGUARD_STATE", Path.home() / ".cache" / "tokenguard"))
 CACHE = STATE / "usage.json"
 SEEN = STATE / "usage_pace_seen.json"
+LOG = STATE / "usage_log.jsonl"
 URL = "https://api.anthropic.com/api/oauth/usage"
 TTL = 600
 WEEK = 7 * 86400
@@ -62,8 +67,21 @@ def fetch() -> dict | None:
     with urllib.request.urlopen(req, timeout=5) as r:
         usage = json.load(r)
     STATE.mkdir(parents=True, exist_ok=True)
-    CACHE.write_text(json.dumps({"fetched_at": time.time(), "usage": usage}))
+    now = time.time()
+    CACHE.write_text(json.dumps({"fetched_at": now, "usage": usage}))
+    log(now, usage)
     return usage
+
+
+def log(now: float, usage: dict) -> None:
+    row = {"ts": round(now)}
+    for key, name in (("seven_day", "week"), ("five_hour", "h5")):
+        w = usage.get(key) or {}
+        if w.get("utilization") is not None:
+            row[name] = w.get("utilization_precise") or w["utilization"]
+            row[name + "_reset"] = w.get("resets_at")
+    with LOG.open("a") as f:
+        f.write(json.dumps(row) + "\n")
 
 
 def level(used: float, elapsed: float) -> int:
