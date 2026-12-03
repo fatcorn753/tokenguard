@@ -4,7 +4,9 @@ import os
 import subprocess
 import sys
 import tempfile
+import time
 import unittest
+from datetime import datetime, timezone
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parent.parent
@@ -84,6 +86,36 @@ class HookTest(unittest.TestCase):
             tp.write_text(asst("m1", 300_000))
             out = self.run_hook("ctx_guard.py", {"transcript_path": str(tp), "session_id": "a"}, env)
             self.assertIn("/handoff", out["hookSpecificOutput"]["additionalContext"])
+
+    def test_usage_pace_levels_once(self):
+        with tempfile.TemporaryDirectory() as d:
+            f = Path(d) / "usage.json"
+            env = {"TOKENGUARD_STATE": d, "TOKENGUARD_USAGE_FILE": str(f)}
+
+            def usage(used, days_left):
+                reset = datetime.fromtimestamp(time.time() + days_left * 86400, timezone.utc).isoformat()
+                f.write_text(json.dumps({"seven_day": {"utilization": used, "resets_at": reset}}))
+
+            usage(50, 3.5)  # 経過 50%、使用 50%: ペースどおり
+            self.assertIsNone(self.run_hook("usage_pace.py", {"session_id": "a", "prompt": "x"}, env))
+            usage(60, 3.5)  # ペース 1.2 未満
+            out = self.run_hook("usage_pace.py", {"session_id": "a", "prompt": "x"}, env)
+            ctx = out["hookSpecificOutput"]["additionalContext"]
+            self.assertIn("delegate survey", ctx)
+            self.assertNotIn("Sonnet", ctx)
+            self.assertIn("使用 60%", out["systemMessage"])
+            self.assertIsNone(self.run_hook("usage_pace.py", {"session_id": "a", "prompt": "x"}, env))  # 同じ段階は繰り返さない
+            usage(80, 3.5)
+            out = self.run_hook("usage_pace.py", {"session_id": "a", "prompt": "x"}, env)
+            self.assertIn("Sonnet", out["hookSpecificOutput"]["additionalContext"])
+            # 週の初め: 比は大きいが差が 5 ポイント未満なら知らせない
+            usage(4, 6.9)
+            self.assertIsNone(self.run_hook("usage_pace.py", {"session_id": "b", "prompt": "x"}, env))
+            # 自動の差し込み・壊れた応答では何もしない
+            usage(80, 3.5)
+            self.assertIsNone(self.run_hook("usage_pace.py", {"session_id": "c", "prompt": "<task-notification>"}, env))
+            f.write_text("{}")
+            self.assertIsNone(self.run_hook("usage_pace.py", {"session_id": "d", "prompt": "x"}, env))
 
     def test_img_shrink_skips_small_and_non_image(self):
         with tempfile.TemporaryDirectory() as d:

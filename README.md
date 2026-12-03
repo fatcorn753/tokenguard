@@ -352,6 +352,7 @@ cache 切れの書き直しは、cache write(費用の 26%)の 6 割を占めて
 | `tokenguard report / trend / simulate / bench / session` | 内訳・重い会話・重いツールを出す。過去ログを別の窓で再計算する。記憶テストを走らせる |
 | `autoCompactWindow: 300000` | 1M 窓を 300k 窓として扱い、約 267k で compact する。最も効く |
 | `hooks/ttl_guard.py`(UserPromptSubmit) | prompt cache が切れた長い会話へ戻ったとき、書き直しの費用を知らせ、別件なら /clear を勧める(送信は止めない) |
+| `hooks/usage_pace.py`(UserPromptSubmit) | 週の使用上限の消費がペース(使用率 ÷ 週の経過率)より先行したら、委任を増やす・/clear を勧める(1.2 以上ではモデルや effort を下げる提案も)よう Claude に一度だけ伝える |
 | `hooks/ctx_guard.py`(UserPromptSubmit) | 文脈が 120k/180k/250k/350k を超えたら、区切りを提案するよう Claude に一度だけ伝える |
 | `skills/handoff`(`/handoff`) | 作業状態をファイルに書き出し、小さな文脈の新しい会話で続ける。compact より必要な情報を選んで残せる |
 | `hooks/img_shrink.py`(PreToolUse: Read) | 長辺 1280px 超の画像を縮小した複製に差し替える。10 分以内に同じ画像をもう一度 Read すると原寸で通す |
@@ -369,7 +370,7 @@ python3 install.py --uninstall
 
 既存の hook はそのまま残る。何度実行しても同じ状態になる。解除すると、autoCompactWindow は導入前の値に戻る。
 導入すると、次のものが入る:
-- `~/.claude/settings.json` の `autoCompactWindow` と、3 つの hook
+- `~/.claude/settings.json` の `autoCompactWindow` と、4 つの hook
 - `~/.claude/skills/handoff`(このリポジトリへのシンボリックリンク)
 - `~/.local/bin/tokenguard`(同上)
 
@@ -383,6 +384,10 @@ python3 install.py --uninstall
   ([anthropics/claude-code#110535](https://github.com/anthropics/claude-code/issues/110535))。
   ttl_guard は会話ログの `cache_creation` の内訳から推定している
 - `--fork-session` で分岐した会話や、別セッションの終了通知で再開した会話では知らせない
+- usage_pace は、Claude Code 本体が使う公開されていない `/api/oauth/usage` から使用率を取る。
+  hook の入力にも、デスクトップアプリでは statusLine にも使用率が来ないため。ログイン情報は macOS の Keychain
+  (`Claude Code-credentials`)から読み、Anthropic にだけ送る。期限切れ・取得失敗・macOS 以外では何もしない。
+  取得結果は `~/.cache/tokenguard/usage.json` に 10 分保存する
 - 料金の比率は API 単価(cache read 0.1 倍・cache write 2 倍・output 5 倍)に基づく。
   サブスクリプションの使用量の上限が、同じ比率で数えられているかは公開されていない
 
@@ -404,6 +409,7 @@ python3 -m unittest discover tests
 - `TOKENGUARD_IMG_EDGE`: 縮小後の長辺(既定 1280)
 - `TOKENGUARD_TTL_GUARD`: `off` で ttl_guard を無効にする
 - `TOKENGUARD_TTL_MIN`: ttl_guard が知らせる文脈の下限(既定 100000)
+- `TOKENGUARD_USAGE_PACE`: `off` で usage_pace を無効にする
 
 ## ライセンス
 
