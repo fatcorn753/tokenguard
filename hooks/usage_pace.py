@@ -8,8 +8,8 @@
 
 使用率は Claude Code 本体と同じ /api/oauth/usage から取る。hook の入力にも、デスクトップアプリでは
 statusLine にも使用率が来ないため(2.1.319 で確認)。公開されていない API なので、失敗したら何もしない。
-ログイン情報は macOS の Keychain(Claude Code-credentials)から読み、Anthropic にだけ送る。期限切れなら取らない
-(更新は本体に任せる)。取得結果は 10 分保存して、呼び出しを抑える。
+ログイン情報は macOS の Keychain(Claude Code-credentials)から読み、Anthropic にだけ送る。期限切れなら `claude auth status` を 1 回走らせて
+本体に更新させ、読み直す(refreshToken は使わない)。取得結果は 10 分保存して、呼び出しを抑える。
 
 TOKENGUARD_USAGE_PACE=off で無効。TOKENGUARD_STATE で状態の置き場を変えられる。
 TOKENGUARD_USAGE_FILE に API 応答の JSON ファイルを渡すと、取得の代わりにそれを使う(テスト用)。
@@ -20,6 +20,7 @@ API から取り直すたびに、使用率を usage_log.jsonl に 1 行足す(�
 """
 import json
 import os
+import shutil
 import subprocess
 import sys
 import time
@@ -38,15 +39,28 @@ WEEK = 7 * 86400
 MIN_GAP = 5.0
 
 
-def token() -> str | None:
+def credential() -> dict:
     r = subprocess.run(["security", "find-generic-password", "-s", "Claude Code-credentials", "-w"],
                        capture_output=True, text=True, timeout=5)
-    if r.returncode:
-        return None
-    o = json.loads(r.stdout).get("claudeAiOauth") or {}
-    if o.get("expiresAt", 0) / 1000 < time.time() + 60:
-        return None
-    return o.get("accessToken")
+    return (json.loads(r.stdout).get("claudeAiOauth") or {}) if r.returncode == 0 else {}
+
+
+def valid(o: dict) -> bool:
+    return bool(o.get("accessToken")) and o.get("expiresAt", 0) / 1000 >= time.time() + 60
+
+
+def token() -> str | None:
+    o = credential()
+    if not valid(o) and o:
+        # 期限切れ: 公式 CLI に更新させる(`claude auth status` が実行時に更新する。2026-12-05 実測)。
+        # refreshToken を自分で使うと回転して本体のログインを壊しうるので、更新は必ず本体に任せる
+        exe = shutil.which("claude") or str(Path.home() / ".local" / "bin" / "claude")
+        try:
+            subprocess.run([exe, "auth", "status"], capture_output=True, timeout=10)
+        except (OSError, subprocess.TimeoutExpired):
+            return None
+        o = credential()
+    return o.get("accessToken") if valid(o) else None
 
 
 def fetch() -> dict | None:

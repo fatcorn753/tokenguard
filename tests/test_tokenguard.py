@@ -132,6 +132,33 @@ class HookTest(unittest.TestCase):
             self.assertEqual(json.loads((Path(d) / "usage_log.jsonl").read_text()),
                              {"ts": 1000, "week": 80.1, "week_reset": "r"})  # 値のない窓は書かない
 
+    def test_usage_pace_token_refresh_via_cli(self):
+        import importlib.util
+        with tempfile.TemporaryDirectory() as d:
+            bind = Path(d) / "bin"
+            bind.mkdir()
+            cred = Path(d) / "cred.json"
+            exp = lambda off: int((time.time() + off) * 1000)
+            cred.write_text(json.dumps({"claudeAiOauth": {"accessToken": "old", "expiresAt": exp(-3600)}}))
+            new = json.dumps({"claudeAiOauth": {"accessToken": "new", "expiresAt": exp(3600)}})
+            (bind / "security").write_text(f"#!/bin/sh\ncat {cred}\n")
+            # 偽の claude: auth status を受けたら資格情報を更新する(本物の CLI の挙動の代役)
+            (bind / "claude").write_text(f"#!/bin/sh\n[ \"$1 $2\" = \"auth status\" ] && echo '{new}' > {cred}\n")
+            for f in bind.iterdir():
+                f.chmod(0o755)
+            old_path = os.environ["PATH"]
+            os.environ["PATH"] = f"{bind}:{old_path}"
+            try:
+                spec = importlib.util.spec_from_file_location("usage_pace", ROOT / "hooks" / "usage_pace.py")
+                m = importlib.util.module_from_spec(spec)
+                spec.loader.exec_module(m)
+                self.assertEqual(m.token(), "new")
+                (bind / "claude").write_text("#!/bin/sh\nexit 0\n")  # 更新できない CLI: 期限切れのままなら None
+                cred.write_text(json.dumps({"claudeAiOauth": {"accessToken": "old", "expiresAt": exp(-3600)}}))
+                self.assertIsNone(m.token())
+            finally:
+                os.environ["PATH"] = old_path
+
     def test_img_shrink_skips_small_and_non_image(self):
         with tempfile.TemporaryDirectory() as d:
             env = {"TOKENGUARD_IMG_CACHE": d}
