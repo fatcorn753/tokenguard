@@ -73,9 +73,9 @@ def one_vote(model: str, text: str, cwd: Path) -> dict:
         return {"error": f"{type(e).__name__}: {str(e)[:120]} / {out[-200:]}"}
 
 
-def grade(task: str, diff: str, work: Path, reps: int) -> dict:
+def grade(task: str, diff: str, work: Path, reps: int, graders: list[str]) -> dict:
     text = prompt(task, diff)
-    jobs = [m for m in GRADERS for _ in range(reps)]
+    jobs = [m for m in graders for _ in range(reps)]
     with ThreadPoolExecutor(len(jobs)) as ex:
         votes = list(ex.map(lambda m: {"grader": m, **one_vote(m, text, work)}, jobs))
     ok = [v for v in votes if "error" not in v]
@@ -87,7 +87,7 @@ def grade(task: str, diff: str, work: Path, reps: int) -> dict:
     res["disagree"] = [k for k in RUBRIC if max(v[k] for v in ok) - min(v[k] for v in ok) >= 2]
     res["bugs_median"] = statistics.median(len(v["bugs"]) for v in ok)
     res["by_grader"] = {m: statistics.mean(sum(v[k] for k in RUBRIC) for v in ok if v["grader"] == m)
-                        for m in GRADERS if any(v["grader"] == m for v in ok)}
+                        for m in graders if any(v["grader"] == m for v in ok)}
     return res
 
 
@@ -95,11 +95,15 @@ def main() -> None:
     ap = argparse.ArgumentParser()
     ap.add_argument("results")
     ap.add_argument("--reps", type=int, default=2, help="採点者ごとの回数")
+    ap.add_argument("--graders", default=",".join(GRADERS),
+                    help="採点者のモデル(カンマ区切り)。agy の Claude の枠が尽きている間は Gemini だけにする")
     ap.add_argument("--jobs", type=int, default=2, help="同時に採点する差分の数(1 差分 = 4 票)")
     a = ap.parse_args()
+    graders = a.graders.split(",")
     src = Path(a.results).expanduser()
     out = src.parent / "grades.jsonl"
-    done = {json.loads(line)["diff_file"] for line in out.open()} if out.exists() else set()
+    # 全票が失敗した差分(枠切れなど)は採点済みにせず、次の実行でやり直す
+    done = {r["diff_file"] for r in map(json.loads, out.open()) if r.get("score") is not None} if out.exists() else set()
     work = src.parent / "grade-work"
     work.mkdir(exist_ok=True)
     rows = [json.loads(line) for line in src.open()]
@@ -122,8 +126,8 @@ def main() -> None:
 
     def run(job):
         f, repo, base, target = job
-        res = grade(task_text(repo, target), Path(f).read_text(), work, a.reps)
-        res |= {"diff_file": f, "target": target, "ts": time.time()}
+        res = grade(task_text(repo, target), Path(f).read_text(), work, a.reps, graders)
+        res |= {"diff_file": f, "target": target, "ts": time.time(), "graders": graders}
         with out.open("a") as fh:
             fh.write(json.dumps(res, ensure_ascii=False) + "\n")
         print(f"{Path(f).name}: score={res.get('score')} disagree={res.get('disagree')} "
