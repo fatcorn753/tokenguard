@@ -364,7 +364,7 @@ cache 切れの書き直しは、cache write(費用の 26%)の 6 割を占めて
 | `autoCompactWindow: 300000` | 1M 窓を 300k 窓として扱い、約 267k で compact する。最も効く |
 | `hooks/ttl_guard.py`(UserPromptSubmit) | prompt cache が切れた長い会話へ戻ったとき、書き直しの費用を知らせ、別件なら /clear を勧める(送信は止めない) |
 | `hooks/usage_pace.py`(UserPromptSubmit) | 週の使用上限の消費がペース(使用率 ÷ 週の経過率)より先行したら、委任を増やす・/clear を勧める(1.2 以上ではモデルや effort を下げる提案も)よう Claude に一度だけ伝える |
-| `hooks/ctx_guard.py`(UserPromptSubmit) | 文脈が 120k/180k/250k/350k を超えたら、区切りを提案するよう Claude に一度だけ伝える |
+| `hooks/ctx_guard.py`(UserPromptSubmit) | 文脈が 120k/180k/250k/350k を超えたら、大きな出力を避けるよう Claude に一度だけ伝える(ユーザーには知らせない) |
 | `skills/handoff`(`/handoff`) | 作業状態をファイルに書き出し、小さな文脈の新しい会話で続ける。compact より必要な情報を選んで残せる |
 | `hooks/img_shrink.py`(PreToolUse: Read) | 長辺 1280px 超の画像を縮小した複製に差し替える。10 分以内に同じ画像をもう一度 Read すると原寸で通す |
 

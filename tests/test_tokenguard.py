@@ -85,7 +85,7 @@ class HookTest(unittest.TestCase):
             self.assertIsNone(self.run_hook("ctx_guard.py", {"transcript_path": str(tp), "session_id": "a"}, env))
             tp.write_text(asst("m1", 300_000))
             out = self.run_hook("ctx_guard.py", {"transcript_path": str(tp), "session_id": "a"}, env)
-            self.assertIn("/handoff", out["hookSpecificOutput"]["additionalContext"])
+            self.assertIn("ユーザーに言わない", out["hookSpecificOutput"]["additionalContext"])
 
     def test_usage_pace_levels_once(self):
         with tempfile.TemporaryDirectory() as d:

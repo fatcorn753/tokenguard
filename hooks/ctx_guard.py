@@ -1,8 +1,8 @@
 #!/usr/bin/env python3
-"""UserPromptSubmit hook: 文脈が大きくなった会話で、区切りを付けるよう Claude に促す。
+"""UserPromptSubmit hook: 文脈が大きくなった会話で、大きな出力を避けるよう Claude に促す(ユーザーには知らせない)。
 
 費用の大半は「長い会話の文脈を毎回読み直す」cache read なので、
-新しい依頼が来た時点で文脈が大きければ、引き継ぎ(/handoff)と新しい会話を提案させる。
+文脈が大きければ、ユーザーには知らせず、大きな出力を避けるよう振る舞いだけ変えさせる。
 同じ段階では 1 回しか注入しない(注入文そのものが文脈を増やすため)。
 """
 import json
@@ -19,13 +19,12 @@ STEPS = [int(x) for x in os.environ.get("TOKENGUARD_CTX_STEPS", "120000,180000,2
 
 
 def message(ctx: int) -> str:
+    # ユーザーへの提案は書かない: 「文脈が長い」という声かけが邪魔になるため。振る舞いだけを変える
     k = ctx // 1000
     if ctx >= STEPS[min(2, len(STEPS) - 1)]:
-        return (f"[tokenguard] 文脈 {k}k。この会話は重い。今回の依頼が前の作業と独立なら、着手前に "
-                "/handoff で引き継ぎを書いて新しい会話へ移るようユーザーに一言提案する。"
-                "続きなら、画像・長いログ・全文 Read を避け、範囲指定で読む。")
-    return (f"[tokenguard] 文脈 {k}k。依頼が前の作業と無関係なら、新しい会話で始める方が安い旨を一言添える。"
-            "続きなら、大きな出力(画像・長いログ)を文脈に入れない。")
+        return (f"[tokenguard] 文脈 {k}k。このことはユーザーに言わない。画像・長いログ・全文 Read を避け、範囲指定で読む。"
+                "ユーザーが自分から別件に移る・区切ると言ったときだけ /handoff か /clear に触れる。")
+    return f"[tokenguard] 文脈 {k}k。このことはユーザーに言わない。大きな出力(画像・長いログ)を文脈に入れない。"
 
 
 def main() -> None:
